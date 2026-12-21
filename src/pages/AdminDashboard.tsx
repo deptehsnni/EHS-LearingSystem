@@ -35,7 +35,7 @@ import {
 } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { motion, AnimatePresence } from 'motion/react';
-import { supabase } from '../lib/supabase';
+import { supabase, fetchAllRows, chunkArray } from '../lib/supabase';
 import { AdminUser, HasilUjian, PesertaMaster } from '../types';
 import * as XLSX from 'xlsx';
 import { format } from 'date-fns';
@@ -288,12 +288,12 @@ export const AdminDashboard: React.FC = () => {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const { data: resData, error: resError } = await supabase.from('hasil_ujian').select('*').order('waktu_selesai', { ascending: false });
-      const { data: pesData, error: pesError } = await supabase.from('peserta_master').select('*');
+      const { data: resData, error: resError } = await fetchAllRows('hasil_ujian', { orderBy: [{ column: 'waktu_selesai', ascending: false }, { column: 'id' }] });
+      const { data: pesData, error: pesError } = await fetchAllRows('peserta_master', { orderBy: [{ column: 'nik' }] });
       const { data: jenisData, error: jenisError } = await supabase.from('jenis_ujian').select('*');
-      const { data: soalData, error: soalError } = await supabase.from('soal').select('*');
+      const { data: soalData, error: soalError } = await fetchAllRows('soal', { orderBy: [{ column: 'id' }] });
       const { data: adminData, error: adminError } = await supabase.from('users_admin').select('*');
-      const { data: reqData, error: reqError } = await supabase.from('remedial_requests').select('*').order('created_at', { ascending: false });
+      const { data: reqData, error: reqError } = await fetchAllRows('remedial_requests', { orderBy: [{ column: 'created_at', ascending: false }, { column: 'id' }] });
       const { data: statData, error: statError } = await supabase.from('persistent_stats').select('*');
       
       if (resError) console.error('Error fetching results:', resError);
@@ -557,7 +557,9 @@ export const AdminDashboard: React.FC = () => {
       const backup: Record<string, any> = {};
       
       for (const table of tables) {
-        const { data } = await supabase.from(table).select('*');
+        const orderCol = table === 'peserta_master' ? 'nik' : table === 'persistent_stats' ? 'id' : 'id';
+        const { data, error } = await fetchAllRows(table, { orderBy: [{ column: orderCol }] });
+        if (error) throw error;
         backup[table] = data;
       }
       
@@ -683,9 +685,11 @@ export const AdminDashboard: React.FC = () => {
       onConfirm: async () => {
         try {
           // Hanya hapus remedial_requests, BUKAN hasil_ujian
-          await supabase.from('remedial_requests').delete().in('nik', selectedPeserta);
-          const { error } = await supabase.from('peserta_master').delete().in('nik', selectedPeserta);
-          if (error) throw error;
+          for (const part of chunkArray(selectedPeserta, 100)) {
+            await supabase.from('remedial_requests').delete().in('nik', part);
+            const { error } = await supabase.from('peserta_master').delete().in('nik', part);
+            if (error) throw error;
+          }
           setSelectedPeserta([]);
           fetchData();
           setShowConfirmModal(prev => ({ ...prev, show: false }));
@@ -704,8 +708,10 @@ export const AdminDashboard: React.FC = () => {
       message: `Apakah Anda yakin ingin menghapus ${selectedSoal.length} soal terpilih?`,
       onConfirm: async () => {
         try {
-          const { error } = await supabase.from('soal').delete().in('id', selectedSoal);
-          if (error) throw error;
+          for (const part of chunkArray(selectedSoal, 100)) {
+            const { error } = await supabase.from('soal').delete().in('id', part);
+            if (error) throw error;
+          }
           setSelectedSoal([]);
           fetchData();
           setShowConfirmModal(prev => ({ ...prev, show: false }));
@@ -772,8 +778,10 @@ export const AdminDashboard: React.FC = () => {
           };
         });
 
-        const { error } = await supabase.from('peserta_master').upsert(formattedData, { onConflict: 'nik' });
-        if (error) throw error;
+        for (const part of chunkArray(formattedData, 500)) {
+          const { error } = await supabase.from('peserta_master').upsert(part, { onConflict: 'nik' });
+          if (error) throw error;
+        }
         alert('Data peserta berhasil diunggah!');
         setShowUploadPesertaModal(false);
         setUploadFile(null);
@@ -823,8 +831,10 @@ export const AdminDashboard: React.FC = () => {
         kategori: r.kategori || 'Karyawan',
         allowed_jenis_id: spreadsheetJenisId || null
       }));
-      const { error } = await supabase.from('peserta_master').upsert(data, { onConflict: 'nik' });
-      if (error) throw error;
+      for (const part of chunkArray(data, 500)) {
+        const { error } = await supabase.from('peserta_master').upsert(part, { onConflict: 'nik' });
+        if (error) throw error;
+      }
       alert(`${validRows.length} peserta berhasil disimpan!`);
       setShowSpreadsheetPeserta(false);
       scrollToTop();
