@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { supabase } from '../../lib/supabase';
+import { supabase, fetchAllRows } from '../../lib/supabase';
 import { Activity, XCircle, Trash2, Search, RefreshCw, AlertTriangle } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { PesertaMaster, JenisUjian } from '../../types';
@@ -25,7 +25,7 @@ export const LiveMonitor: React.FC<LiveMonitorProps> = ({ peserta, jenisUjian })
 
   const fetchSessions = async () => {
     try {
-      const { data, error } = await supabase.from('peserta_sessions').select('*');
+      const { data, error } = await fetchAllRows('peserta_sessions', { orderBy: [{ column: 'nik' }] });
       if (error) throw error;
       setSessions(data || []);
     } catch (err) {
