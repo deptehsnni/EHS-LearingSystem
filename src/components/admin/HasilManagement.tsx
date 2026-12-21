@@ -136,9 +136,9 @@ export const HasilManagement: React.FC<HasilManagementProps> = ({
 
   // --- Pagination ---
   const [summaryPage, setSummaryPage] = React.useState(1);
-  const [summaryPageSize, setSummaryPageSize] = React.useState(25);
+  const [summaryPageSize, setSummaryPageSize] = React.useState(10);
   const [detailPage, setDetailPage] = React.useState(1);
-  const [detailPageSize, setDetailPageSize] = React.useState(25);
+  const [detailPageSize, setDetailPageSize] = React.useState(10);
 
   const availableYears = React.useMemo(() => {
     const ys = new Set<number>([currentYear]);
