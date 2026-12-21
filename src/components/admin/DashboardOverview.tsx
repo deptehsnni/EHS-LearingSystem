@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { 
   Users, 
   BarChart3, 
@@ -43,7 +43,7 @@ interface DashboardOverviewProps {
 }
 
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
-  results,
+  results: allResults,
   peserta,
   jenisUjian,
   dashboardFilterJenis,
@@ -51,6 +51,30 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   dashboardConfig,
   setShowDashboardSettings
 }) => {
+
+  // --- Filter Tahun / Periode ---
+  // Data semua tahun tetap tersimpan di database. Dashboard hanya menampilkan satu tahun:
+  // default = tahun berjalan (otomatis "reset ke 0" saat pergantian tahun).
+  const currentYear = new Date().getFullYear();
+  const [yearSel, setYearSel] = useState<string>(''); // '' = ikuti tahun berjalan
+  const selectedYear = yearSel || String(currentYear);
+  const selectedYearNum = Number(selectedYear);
+  const isCurrentYear = selectedYearNum === currentYear;
+
+  const availableYears = useMemo(() => {
+    const ys = new Set<number>([currentYear]);
+    allResults.forEach(r => {
+      const y = new Date(r.waktu_selesai).getFullYear();
+      if (!isNaN(y)) ys.add(y);
+    });
+    return Array.from(ys).sort((a, b) => b - a);
+  }, [allResults, currentYear]);
+
+  // Semua perhitungan di bawah memakai `results` yang sudah difilter per tahun.
+  const results = useMemo(
+    () => allResults.filter(r => new Date(r.waktu_selesai).getFullYear() === selectedYearNum),
+    [allResults, selectedYearNum]
+  );
 
   // Analytics Logic (Moved from parent)
   const stats = useMemo(() => {
@@ -123,19 +147,18 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   }, [results, peserta, dashboardFilterJenis]);
 
   const trendLulusData = useMemo(() => {
-    const currentYear = new Date().getFullYear();
     const filteredResults = dashboardFilterJenis === 'all' ? results : results.filter(r => r.jenis_ujian_id === dashboardFilterJenis);
     const months = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
     return months.map((name, i) => {
       const monthResults = filteredResults.filter(r => {
         const d = new Date(r.waktu_selesai);
-        return d.getFullYear() === currentYear && d.getMonth() === i;
+        return d.getFullYear() === selectedYearNum && d.getMonth() === i;
       });
       const total = monthResults.length;
       const lulus = monthResults.filter(r => r.status_lulus).length;
       return { name, total, lulus, rate: total > 0 ? Math.round((lulus / total) * 100) : 0 };
     });
-  }, [results, dashboardFilterJenis]);
+  }, [results, dashboardFilterJenis, selectedYearNum]);
 
   const perJenisData = useMemo(() => {
     return jenisUjian.map(j => {
@@ -157,10 +180,21 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     return filteredResults.slice(0, 8);
   }, [results, dashboardFilterJenis]);
 
+  // Bulan yang ditampilkan di grafik mingguan: bulan ini (tahun berjalan),
+  // atau bulan terakhir yang punya data (tahun sebelumnya).
+  const weeklyMonth = useMemo(() => {
+    if (isCurrentYear) return new Date().getMonth();
+    const filtered = dashboardFilterJenis === 'all' ? results : results.filter(r => r.jenis_ujian_id === dashboardFilterJenis);
+    if (filtered.length === 0) return 11;
+    return filtered.reduce((max, r) => Math.max(max, new Date(r.waktu_selesai).getMonth()), 0);
+  }, [results, dashboardFilterJenis, isCurrentYear]);
+  const weeklyMonthLabel = isCurrentYear
+    ? 'Ujian Bulan Ini'
+    : `Ujian ${format(new Date(selectedYearNum, weeklyMonth, 1), 'MMMM yyyy', { locale: id })}`;
+
   const barChartMonthData = useMemo(() => {
-    const now = new Date();
-    const currentMonth = now.getMonth();
-    const currentYear = now.getFullYear();
+    const currentMonth = weeklyMonth;
+    const currentYear = selectedYearNum;
     const filteredResults = dashboardFilterJenis === 'all' ? results : results.filter(r => r.jenis_ujian_id === dashboardFilterJenis);
     const weeks = ['Minggu 1', 'Minggu 2', 'Minggu 3', 'Minggu 4'];
     return weeks.map((name, i) => {
@@ -175,20 +209,19 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       });
       return { name, val: monthResults.length, lulus: monthResults.filter(r => r.status_lulus).length };
     });
-  }, [results, dashboardFilterJenis]);
+  }, [results, dashboardFilterJenis, weeklyMonth, selectedYearNum]);
 
   const barChartYearData = useMemo(() => {
-    const currentYear = new Date().getFullYear();
     const filteredResults = dashboardFilterJenis === 'all' ? results : results.filter(r => r.jenis_ujian_id === dashboardFilterJenis);
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
     return months.map((name, i) => {
       const val = filteredResults.filter(r => {
         const d = new Date(r.waktu_selesai);
-        return d.getFullYear() === currentYear && d.getMonth() === i;
+        return d.getFullYear() === selectedYearNum && d.getMonth() === i;
       }).length;
       return { name, val };
     });
-  }, [results, dashboardFilterJenis]);
+  }, [results, dashboardFilterJenis, selectedYearNum]);
 
   return (
     <div className="space-y-6">
@@ -200,10 +233,16 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             <p className="text-xs font-bold uppercase tracking-[0.2em] mb-1" style={{color:'#E6A620'}}>EHS Learning System</p>
             <h2 className="text-2xl md:text-3xl font-black text-white">Dashboard Analitik</h2>
             <p className="text-sm mt-1" style={{color:'rgba(255,255,255,0.5)'}}>
-              {dashboardFilterJenis === 'all' ? 'Semua jenis ujian' : `Filter: ${jenisUjian.find(j=>j.id===dashboardFilterJenis)?.nama}`}
+              {`Tahun ${selectedYear} · `}{dashboardFilterJenis === 'all' ? 'Semua jenis ujian' : `Filter: ${jenisUjian.find(j=>j.id===dashboardFilterJenis)?.nama}`}
             </p>
           </div>
           <div className="flex items-center gap-3">
+            <select value={selectedYear} onChange={e=>setYearSel(e.target.value === String(currentYear) ? '' : e.target.value)}
+              title="Periode tahun"
+              className="px-4 py-2.5 rounded-xl text-sm font-medium border-0 focus:ring-2 focus:ring-[#E6A620] outline-none"
+              style={{background:'rgba(255,255,255,0.12)',color:'white',backdropFilter:'blur(8px)'}}>
+              {availableYears.map(y=><option key={y} value={y} style={{background:'#2D1254'}}>{y === currentYear ? `${y} (Tahun ini)` : `Tahun ${y}`}</option>)}
+            </select>
             <select value={dashboardFilterJenis} onChange={e=>setDashboardFilterJenis(e.target.value)}
               className="px-4 py-2.5 rounded-xl text-sm font-medium border-0 focus:ring-2 focus:ring-[#E6A620] outline-none"
               style={{background:'rgba(255,255,255,0.12)',color:'white',backdropFilter:'blur(8px)',minWidth:'180px'}}>
@@ -332,7 +371,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             <div className="bg-white rounded-[24px] border border-[#E6E1E5] shadow-sm p-6">
               <div className="flex items-center gap-2 mb-1">
                 <div className="w-1 h-4 rounded-full bg-[#6750A4]"/>
-                <h4 className="text-sm font-bold text-[#1C1B1F]">Ujian Bulan Ini — Per Minggu</h4>
+                <h4 className="text-sm font-bold text-[#1C1B1F]">{weeklyMonthLabel} — Per Minggu</h4>
               </div>
               <p className="text-[10px] text-[#9CA3AF] mb-4 ml-3">Perbandingan total ujian dan kelulusan per minggu</p>
               <div className="h-52">
@@ -402,7 +441,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         <div className="bg-white rounded-[24px] border border-[#E6E1E5] shadow-sm p-6">
           <div className="flex items-center gap-2 mb-1">
             <div className="w-1 h-4 rounded-full bg-[#2E7D32]"/>
-            <h4 className="text-sm font-bold text-[#1C1B1F]">Tren Kelulusan {new Date().getFullYear()}</h4>
+            <h4 className="text-sm font-bold text-[#1C1B1F]">Tren Kelulusan {selectedYear}</h4>
           </div>
           <p className="text-[10px] text-[#9CA3AF] mb-4 ml-3">% kelulusan per bulan</p>
           <div className="h-52">
@@ -423,7 +462,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           <div className="bg-white rounded-[24px] border border-[#E6E1E5] shadow-sm p-6">
             <div className="flex items-center gap-2 mb-1">
               <div className="w-1 h-4 rounded-full bg-[#006A6A]"/>
-              <h4 className="text-sm font-bold text-[#1C1B1F]">Total Ujian {new Date().getFullYear()}</h4>
+              <h4 className="text-sm font-bold text-[#1C1B1F]">Total Ujian {selectedYear}</h4>
             </div>
             <p className="text-[10px] text-[#9CA3AF] mb-4 ml-3">Jumlah ujian per bulan</p>
             <div className="h-52">
